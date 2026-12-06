@@ -61,8 +61,8 @@ def train_one_epoch(model, loader, opt, device, scaler=None, use_amp=False):
 
 
 @torch.no_grad()
-def evaluate_val(model, loader, device, use_amp=False) -> tuple[float, float]:
-    """验证集: focal 损失 + argmax 中心距 MAE(px)。
+def evaluate_val(model, loader, device, use_amp=False, scale: float = 1.0) -> tuple[float, float]:
+    """验证集: focal 损失 + argmax 中心距 MAE(px, 640 尺度)。
 
     热图 argmax 定位的最终指标是中心距, focal 损失与其不完全单调对齐,
     因此最优轮选择直接看 MAE(真值热图 argmax = 中心点, 无需读标签)。
@@ -80,22 +80,54 @@ def evaluate_val(model, loader, device, use_amp=False) -> tuple[float, float]:
         for i in range(pred.shape[0]):
             py, px = torch.unravel_index(pred[i, 0].argmax(), (SIZE, SIZE))
             gy, gx = torch.unravel_index(heat[i, 0].argmax(), (SIZE, SIZE))
-            errs.append(float(torch.hypot(px.float() - gx, py.float() - gy)))
+            errs.append(float(torch.hypot(px.float() - gx, py.float() - gy)) * scale)
     mae = float(np.mean(errs)) if errs else float("inf")
     return total / n, mae
 
 
 @torch.no_grad()
-def predict_centers(model, loader, device) -> list[list[tuple[float, float]]]:
-    """逐图预测: heatmap argmax → 中心点像素坐标。"""
+def predict_centers(model, loader, device, tta: bool = False,
+                    scale: float = 1.0) -> list[list[tuple[float, float]]]:
+    """逐图预测: heatmap argmax → 中心点像素坐标。
+
+    tta=True 时做 8 视角测试时增强(水平/垂直翻转 + 90°旋转的组合):
+    各视角预测平均后再 argmax。真实峰在视角变换下保持位置一致, 而伪峰
+    会互相抵消 —— 缓解"两个峰置信度接近时 argmax 选错"的问题。
+    """
     model.eval()
     out = []
     for x, _ in loader:
-        pred = model(x.to(device)).squeeze(1)          # (B, 640, 640)
+        x = x.to(device)
+        if not tta:
+            pred = model(x).squeeze(1)
+        else:
+            acc = None
+            for fh, fv in ((False, False), (True, False), (False, True), (True, True)):
+                xs = x
+                if fh:
+                    xs = torch.flip(xs, dims=[3])
+                if fv:
+                    xs = torch.flip(xs, dims=[2])
+                for k in range(2):
+                    if k:
+                        xs = torch.rot90(xs, k=1, dims=[2, 3])
+                    p = torch.sigmoid(model(xs)).squeeze(1)
+                    if k:
+                        p = torch.rot90(p, k=-1, dims=[1, 2])
+                    if fv:
+                        p = torch.flip(p, dims=[1])
+                    if fh:
+                        p = torch.flip(p, dims=[2])
+                    acc = p if acc is None else acc + p
+            pred = acc / 8.0
         for h in pred:
             idx = int(torch.argmax(h.view(-1)))
-            out.append([(float(idx % SIZE), float(idx // SIZE))])
+            out.append([(float(idx % self_size(h)) * scale, float(idx // self_size(h)) * scale)])
     return out
+
+
+def self_size(h) -> int:
+    return h.shape[-1]
 
 
 def main() -> None:
@@ -109,6 +141,12 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--no-amp", action="store_true",
                     help="关闭混合精度(默认开启, 8GB 显存下 640×640 需要 AMP)")
+    ap.add_argument("--tta", action="store_true",
+                    help="评估时使用 8 视角测试时增强(缓解双峰置信度接近时的选峰错误)")
+    ap.add_argument("--eval-only", action="store_true",
+                    help="跳过训练, 直接加载 runs/loc/<模型名>_loc_e<epochs>/best.pt 评估")
+    ap.add_argument("--size", type=int, default=SIZE,
+                    help="训练分辨率(默认 640; 320 可改善 focal 正负平衡并提速 4x)")
     ap.add_argument("--device", default="", help="留空自动选 cuda/cpu")
     ap.add_argument("--smoke", action="store_true", help="冒烟测试: 少量数据 2 epoch")
     args = ap.parse_args()
@@ -121,10 +159,11 @@ def main() -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     physics = args.model == "physics"
-    common = dict(physics=physics, seed=SEED)
+    common = dict(physics=physics, seed=SEED, size=args.size)
     ds_train = LocDataset("train", limit=24 if args.smoke else None, **common)
     ds_val = LocDataset("val", limit=24 if args.smoke else None, **common)
     ds_test = LocDataset("test", **common)
+    scale = SIZE / args.size
     loader_kwargs = dict(batch_size=args.batch, shuffle=True, num_workers=args.workers,
                          pin_memory=device.type == "cuda")
     ld_train = DataLoader(ds_train, **loader_kwargs)
@@ -135,6 +174,14 @@ def main() -> None:
     print(f"[{name}] 模型参数量 {count_params(model)/1e6:.2f}M, 设备 {device}, "
           f"train={len(ds_train)} val={len(ds_val)} test={len(ds_test)}")
 
+    if args.eval_only:
+        best_path = run_dir / "best.pt"
+        if not best_path.exists():
+            raise SystemExit(f"没有权重: {best_path}(先跑完整训练)")
+        model.load_state_dict(torch.load(best_path, map_location=device, weights_only=True))
+        _eval_test(model, ds_test, device, name, args.tta, physics, scale)
+        return
+
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=args.lr * 0.1)
     use_amp = device.type == "cuda" and not args.no_amp
@@ -144,7 +191,7 @@ def main() -> None:
     t0 = time.time()
     for ep in range(1, epochs + 1):
         tl = train_one_epoch(model, ld_train, opt, device, scaler, use_amp)
-        vl, vmae = evaluate_val(model, ld_val, device, use_amp)
+        vl, vmae = evaluate_val(model, ld_val, device, use_amp, scale)
         train_losses.append(tl)
         val_losses.append(vl)
         if vmae < best_mae:   # 按任务指标(验证集中心距 MAE)选最优轮
@@ -173,7 +220,14 @@ def main() -> None:
 
     # ---- test 集统一口径评估 ----
     model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device, weights_only=True))
-    pred_centers = predict_centers(model, ld_test, device)
+    _eval_test(model, ds_test, device, name, args.tta, physics, scale)
+
+
+def _eval_test(model, ds_test: LocDataset, device, name: str, tta: bool, physics: bool,
+               scale: float = 1.0) -> None:
+    """test 集统一口径评估: 输出指标 json 与示例图。"""
+    ld_test = DataLoader(ds_test, batch_size=8, num_workers=0, pin_memory=device.type == "cuda")
+    pred_centers = predict_centers(model, ld_test, device, tta=tta, scale=scale)
     gt_centers = []
     for img in ds_test.imgs:
         clbl = (DATA_ROOT / "single_frame" / "ir" / "test"
@@ -184,18 +238,19 @@ def main() -> None:
     for pc, gc in zip(pred_centers, gt_centers):
         errs_px.extend(center_errors(pc, gc)["errs"])
     metrics = _aggregate(errs_px)
-    print(f"\n===== {name} 中心点定位(test 集, 统一口径) =====")
+    eval_name = f"{name}_tta" if tta else name
+    print(f"\n===== {eval_name} 中心点定位(test 集, 统一口径) =====")
     print(f"ME={metrics['me']:.2f}px({metrics['me_deg']:.2f}°)  MAE={metrics['mae']:.2f}px({metrics['mae_deg']:.2f}°)")
     print(f"RMSE={metrics['rmse']:.2f}px({metrics['rmse_deg']:.2f}°)  MD={metrics['md']:.2f}px({metrics['md_deg']:.2f}°)  n={metrics['n']}")
 
     out = OUT_ROOT / "eval"
-    metrics_path = out / f"{name}_loc_metrics.json"
-    metrics_path.write_text(json.dumps({"model": name, "task": "localization",
+    metrics_path = out / f"{eval_name}_loc_metrics.json"
+    metrics_path.write_text(json.dumps({"model": eval_name, "task": "localization",
                                         "n_test": len(ds_test.imgs), **metrics},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"指标已保存: {metrics_path}")
 
-    _plot_examples(model, ds_test, device, out / f"{name}_loc_examples.png", name)
+    _plot_examples(model, ds_test, device, out / f"{eval_name}_loc_examples.png", eval_name, scale)
 
 
 def _read_centers(path: Path) -> list[tuple[float, float]]:
@@ -217,7 +272,8 @@ def _aggregate(errs_px: list[float]) -> dict:
 
 
 @torch.no_grad()
-def _plot_examples(model, ds: LocDataset, device, path: Path, name: str) -> None:
+def _plot_examples(model, ds: LocDataset, device, path: Path, name: str,
+                   scale: float = 1.0) -> None:
     """画 3 张 test 样本: 原图 | 预测热图(argmax 标 +) | 真值中心(o)。"""
     model.eval()
     idxs = [0, len(ds) // 2, len(ds) - 1]
@@ -236,8 +292,8 @@ def _plot_examples(model, ds: LocDataset, device, path: Path, name: str) -> None
         axes[r, 2].imshow(t_frame, cmap="gray")
         gt = np.argwhere(hgt > 0.5)
         if len(gt):
-            axes[r, 2].plot(gt[:, 1].mean(), gt[:, 0].mean(), "r.", ms=10)
-        axes[r, 2].plot(px, py, "c+", ms=14, mew=2)
+            axes[r, 2].plot(gt[:, 1].mean() * scale, gt[:, 0].mean() * scale, "r.", ms=10)
+        axes[r, 2].plot(px * scale, py * scale, "c+", ms=14, mew=2)
         axes[r, 2].set_title("叠加(红点=真值, 青+=预测)")
         for ax in axes[r]:
             ax.axis("off")

@@ -46,10 +46,12 @@ class LocDataset(Dataset):
     """
 
     def __init__(self, split: str = "train", physics: bool = False,
-                 sigma: float = 4.0, seed: int = 42, limit: int | None = None):
+                 sigma: float = 4.0, seed: int = 42, limit: int | None = None,
+                 size: int = SIZE):
         self.split = split
         self.physics = physics
         self.sigma = sigma
+        self.size = size
         self.rng = random.Random(seed)
 
         img_dir = OUT_ROOT / "yolo_ir" / split / "images"
@@ -78,7 +80,7 @@ class LocDataset(Dataset):
         img_path = self.imgs[idx]
 
         cache_file = self.cache_dir / (img_path.stem + ".npz")
-        if cache_file.exists():
+        if cache_file.exists() and self.size == SIZE:   # 非 640 分辨率走在线生成(热图按目标分辨率的高斯)
             z = np.load(cache_file)
             x, heat = z["x"], z["heat"]
         else:
@@ -98,7 +100,17 @@ class LocDataset(Dataset):
             clbl = (DATA_ROOT / "single_frame" / "ir" / self._center_split
                     / "labels" / "TD_center" / "yolo" / (img_path.stem + ".txt"))
             centers = load_yolo_centers(clbl) if clbl.exists() else []
-            heat = self._gauss_heatmap([(cx * SIZE, cy * SIZE) for cx, cy in centers])
+            heat = self._gauss_heatmap([(cx * self.size, cy * self.size) for cx, cy in centers])
+
+        # ---- 分辨率调整(640 → size, 双线性; 热图峰值位置同步缩放) ----
+        if self.size != SIZE:
+            x = torch.nn.functional.interpolate(
+                torch.from_numpy(x).unsqueeze(0), size=(self.size, self.size),
+                mode="bilinear", align_corners=False).squeeze(0).numpy()
+            heat = torch.nn.functional.interpolate(
+                torch.from_numpy(heat).unsqueeze(0).unsqueeze(0),
+                size=(self.size, self.size), mode="bilinear",
+                align_corners=False).squeeze().numpy()
 
         # ---- 空间增强(图像与热图同步翻转/旋转) ----
         if self.split == "train":
@@ -116,10 +128,10 @@ class LocDataset(Dataset):
         return torch.from_numpy(np.ascontiguousarray(x)), torch.from_numpy(heat[None])
 
     def _gauss_heatmap(self, centers_px: list[tuple[float, float]]) -> np.ndarray:
-        heat = np.zeros((SIZE, SIZE), dtype=np.float32)
+        heat = np.zeros((self.size, self.size), dtype=np.float32)
         if not centers_px:
             return heat
-        yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+        yy, xx = np.mgrid[0:self.size, 0:self.size].astype(np.float32)
         denom = np.float32(2.0 * self.sigma ** 2)   # 显式 float32, 避免 np.exp 提升为 float64
         for cx, cy in centers_px:
             g = np.exp(-((xx - np.float32(cx)) ** 2 + (yy - np.float32(cy)) ** 2) / denom)

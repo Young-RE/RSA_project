@@ -116,8 +116,12 @@ def count_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters())
 
 
-def gauss_heat(centers: torch.Tensor, size: int = HEAT_SIZE, sigma: float = 2.0) -> torch.Tensor:
-    """中心点(640 尺度像素) → 320×320 高斯热图(batch 内向量化)。"""
+def gauss_heat(centers: torch.Tensor, size: int = HEAT_SIZE, sigma: float = 4.0) -> torch.Tensor:
+    """中心点(640 尺度像素) → 320×320 高斯热图(batch 内向量化)。
+
+    sigma=4(320 尺度, 等效 640 尺度 8px): 过窄的热图(如 sigma=2)超出
+    解码器的空间分辨率, 峰无法重建(与成员C 定位线同一教训)。
+    """
     b = centers.shape[0]
     dev = centers.device
     yy, xx = torch.meshgrid(torch.arange(size, dtype=torch.float32, device=dev),
