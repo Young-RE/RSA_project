@@ -33,6 +33,7 @@ from torch.utils.data import DataLoader
 
 from data_utils import DEG_PER_PIX, OUT_ROOT, PROJECT_ROOT, SIZE
 from eval_metrics import center_errors
+from loc_models import heatmap_focal_loss as focal_loss
 from multiframe_data import SeqDataset
 
 SEED = 42
@@ -140,7 +141,7 @@ def train_one_epoch(model, loader, opt, device, scaler, use_amp):
         heat = gauss_heat(center).to(device)
         with torch.autocast(device_type=device.type, enabled=use_amp):
             pred = model(frames)
-            loss = nn.functional.mse_loss(pred, heat)
+            loss = focal_loss(pred, heat)
         opt.zero_grad()
         scaler.scale(loss).backward()
         scaler.step(opt)
@@ -151,18 +152,25 @@ def train_one_epoch(model, loader, opt, device, scaler, use_amp):
 
 
 @torch.no_grad()
-def evaluate_loss(model, loader, device, use_amp):
+def evaluate_val(model, loader, device, use_amp) -> tuple[float, float]:
+    """验证集: focal 损失 + argmax 中心距 MAE(px, 640 尺度)。按 MAE 选最优轮。"""
     model.eval()
     total, n = 0.0, 0
+    errs = []
     for frames, center in loader:
         frames, center = frames.to(device), center.to(device)
         heat = gauss_heat(center).to(device)
         with torch.autocast(device_type=device.type, enabled=use_amp):
             pred = model(frames)
-            loss = nn.functional.mse_loss(pred, heat)
+            loss = focal_loss(pred, heat)
         total += loss.item() * frames.shape[0]
         n += frames.shape[0]
-    return total / n
+        for i in range(pred.shape[0]):
+            py, px = torch.unravel_index(pred[i, 0].argmax(), (HEAT_SIZE, HEAT_SIZE))
+            gy, gx = torch.unravel_index(heat[i, 0].argmax(), (HEAT_SIZE, HEAT_SIZE))
+            errs.append(float(torch.hypot(px.float() - gx, py.float() - gy)) * SIZE / HEAT_SIZE)
+    mae = float(np.mean(errs)) if errs else float("inf")
+    return total / n, mae
 
 
 @torch.no_grad()
@@ -208,29 +216,33 @@ def main() -> None:
           f"train={len(ds_train)} val={len(ds_val)} test={len(ds_test)}")
 
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=args.lr * 0.1)
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     train_losses, val_losses = [], []
-    best_val, best_epoch = float("inf"), -1
+    best_val, best_mae, best_epoch = float("inf"), float("inf"), -1
     t0 = time.time()
     for ep in range(1, epochs + 1):
         tl = train_one_epoch(model, ld_train, opt, device, scaler, use_amp)
-        vl = evaluate_loss(model, ld_val, device, use_amp)
+        vl, vmae = evaluate_val(model, ld_val, device, use_amp)
         train_losses.append(tl)
         val_losses.append(vl)
-        if vl < best_val:
-            best_val, best_epoch = vl, ep
+        if vmae < best_mae:   # 按任务指标(验证集中心距 MAE)选最优轮
+            best_mae, best_val, best_epoch = vmae, vl, ep
             torch.save(model.state_dict(), run_dir / "best.pt")
-        print(f"epoch {ep:3d}/{epochs}  train_loss={tl:.5f}  val_loss={vl:.5f}  "
-              f"(best {best_val:.5f} @ep{best_epoch})  [{time.time()-t0:.0f}s]", flush=True)
-    print(f"训练完成, 最优轮 epoch {best_epoch}, val_loss={best_val:.5f}")
+        sched.step()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        print(f"epoch {ep:3d}/{epochs}  train_loss={tl:.5f}  val_loss={vl:.5f}  val_MAE={vmae:.1f}px "
+              f"(best MAE {best_mae:.1f}px @ep{best_epoch})  [{time.time()-t0:.0f}s]", flush=True)
+    print(f"训练完成, 最优轮 epoch {best_epoch}, val_MAE={best_mae:.1f}px")
 
     fig, ax = plt.subplots(figsize=(5.5, 4))
     ax.plot(train_losses, lw=1.5, color="#257de0", label="训练损失")
     ax.plot(val_losses, lw=1.5, color="#f47230", label="验证损失")
     ax.axvline(best_epoch - 1, color="#9c9c9c", ls="--", lw=1, label=f"最优轮 ep{best_epoch}")
     ax.set_xlabel("epoch")
-    ax.set_ylabel("heatmap MSE")
+    ax.set_ylabel("focal loss")
     ax.set_title(f"{name} 训练曲线")
     ax.legend()
     ax.grid(alpha=0.3)
@@ -281,7 +293,7 @@ def _plot_examples(model, ds: SeqDataset, device, path: Path, name: str) -> None
     fig, axes = plt.subplots(3, 3, figsize=(12, 12))
     for r, i in enumerate(idxs):
         frames, center = ds[i]
-        pred = model(frames[None].to(device)).squeeze().cpu().numpy()
+        pred = torch.sigmoid(model(frames[None].to(device))).squeeze().cpu().numpy()
         t_frame = frames[0, 0].numpy()
         axes[r, 0].imshow(t_frame, cmap="gray")
         axes[r, 0].set_title("输入 T 帧(共 7 帧序列)")

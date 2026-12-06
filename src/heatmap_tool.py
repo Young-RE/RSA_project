@@ -51,7 +51,7 @@ def main() -> None:
     for img in imgs:
         # 中心点标签: dataset/single_frame/ir/{split}/labels/TD_center/yolo/<同名>.txt
         # (out/yolo_ir/val 的图像来自 single_frame train, 标签路径按原划分取)
-        src_split = "val" if args.split == "val" else args.split
+        src_split = "train" if args.split == "val" else args.split
         clbl = (DATA_ROOT / "single_frame" / "ir" / src_split
                 / "labels" / "TD_center" / "yolo" / (img.stem + ".txt"))
         if not clbl.exists():

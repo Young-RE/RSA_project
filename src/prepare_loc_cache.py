@@ -47,7 +47,7 @@ def build_split(model: str, split: str) -> None:
             for p in (DATA_ROOT / "Multiple_frames_6h" / src_split / "images").glob("*.npy"):
                 npy_by_stem[p.stem] = p
 
-    center_split = "val" if split == "val" else split
+    center_split = "train" if split == "val" else split  # val 图像来自 single_frame/train
     out_dir = OUT_ROOT / "loc_cache" / model / split
     out_dir.mkdir(parents=True, exist_ok=True)
     n = 0

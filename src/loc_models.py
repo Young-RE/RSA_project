@@ -95,6 +95,30 @@ def count_params(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters())
 
 
+def heatmap_focal_loss(pred: torch.Tensor, gt: torch.Tensor,
+                       gamma: float = 2.0, beta: float = 4.0,
+                       pos_weight: float = 50.0) -> torch.Tensor:
+    """CenterNet 式惩罚衰减 focal 损失(热图回归标准做法)+ 正像素加权。
+
+    pred: 模型输出 logits; gt: [0,1] 高斯热图。
+    直接 MSE 会把稀疏热图坍缩到全零图(零图即近似最优解, 见 CenterNet 3.3 节),
+    focal 损失解决坍缩问题:
+    - 正像素: -(1-p)^γ · gt · log(p), 按 gt 软权重, 难样本(低 p)损失不衰减;
+    - 负像素: -(1-gt)^β · p^γ · log(1-p), 离真值越远权重越小(惩罚衰减);
+    - 归一化: 正像素总权重, 与图像内目标数无关。
+    本项目热图 640×640 全分辨率, 正负像素比 ~890:1(CenterNet 输出 128×128
+    时仅 ~35:1), 故加 pos_weight=50 补偿正样本梯度被稀释的问题。
+    """
+    p = torch.sigmoid(pred)
+    pos = gt > 0.0
+    n_pos = pos.float().sum().clamp(min=1.0)
+    log_p = torch.log(p.clamp(min=1e-6))
+    log_1mp = torch.log((1.0 - p).clamp(min=1e-6))
+    pos_loss = -(gt * ((1.0 - p) ** gamma) * log_p)[pos].sum() / n_pos
+    neg_loss = -(((1.0 - gt) ** beta) * (p ** gamma) * log_1mp)[~pos].sum() / n_pos
+    return pos_weight * pos_loss + neg_loss
+
+
 if __name__ == "__main__":
     # 快速结构自测: 两种输入通道数前向跑通
     for cin in (1, 3):

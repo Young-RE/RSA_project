@@ -67,7 +67,7 @@ class LocDataset(Dataset):
                     self.npy_by_stem[p.stem] = p
 
         # val 划分的图像实际来自 single_frame/train, 中心点标签按原划分找
-        self._center_split = "val" if split == "val" else split
+        self._center_split = "train" if split == "val" else split  # val 图像来自 single_frame/train
         # 预计算缓存(prepare_loc_cache.py 构建; 命中则跳过逐样本高斯/差分计算)
         self.cache_dir = OUT_ROOT / "loc_cache" / ("physics" if physics else "tclnet") / split
 

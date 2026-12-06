@@ -34,7 +34,7 @@ from torch.utils.data import DataLoader
 from data_utils import DATA_ROOT, DEG_PER_PIX, OUT_ROOT, PROJECT_ROOT, SIZE, load_ir_image
 from eval_metrics import center_errors
 from loc_data import LocDataset
-from loc_models import HeatmapUNet, count_params
+from loc_models import HeatmapUNet, count_params, heatmap_focal_loss
 
 SEED = 42
 
@@ -46,7 +46,7 @@ def train_one_epoch(model, loader, opt, device, scaler=None, use_amp=False):
         x, heat = x.to(device), heat.to(device)
         with torch.autocast(device_type=device.type, enabled=use_amp):
             pred = model(x)
-            loss = nn.functional.mse_loss(pred, heat)
+            loss = heatmap_focal_loss(pred, heat)
         opt.zero_grad()
         if scaler is not None:
             scaler.scale(loss).backward()
@@ -61,17 +61,28 @@ def train_one_epoch(model, loader, opt, device, scaler=None, use_amp=False):
 
 
 @torch.no_grad()
-def evaluate_loss(model, loader, device, use_amp=False):
+def evaluate_val(model, loader, device, use_amp=False) -> tuple[float, float]:
+    """验证集: focal 损失 + argmax 中心距 MAE(px)。
+
+    热图 argmax 定位的最终指标是中心距, focal 损失与其不完全单调对齐,
+    因此最优轮选择直接看 MAE(真值热图 argmax = 中心点, 无需读标签)。
+    """
     model.eval()
     total, n = 0.0, 0
+    errs = []
     for x, heat in loader:
         x, heat = x.to(device), heat.to(device)
         with torch.autocast(device_type=device.type, enabled=use_amp):
             pred = model(x)
-            loss = nn.functional.mse_loss(pred, heat)
+            loss = heatmap_focal_loss(pred, heat)
         total += loss.item() * x.shape[0]
         n += x.shape[0]
-    return total / n
+        for i in range(pred.shape[0]):
+            py, px = torch.unravel_index(pred[i, 0].argmax(), (SIZE, SIZE))
+            gy, gx = torch.unravel_index(heat[i, 0].argmax(), (SIZE, SIZE))
+            errs.append(float(torch.hypot(px.float() - gx, py.float() - gy)))
+    mae = float(np.mean(errs)) if errs else float("inf")
+    return total / n, mae
 
 
 @torch.no_grad()
@@ -125,24 +136,26 @@ def main() -> None:
           f"train={len(ds_train)} val={len(ds_val)} test={len(ds_test)}")
 
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=args.lr * 0.1)
     use_amp = device.type == "cuda" and not args.no_amp
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if use_amp else None
     train_losses, val_losses = [], []
-    best_val, best_epoch = float("inf"), -1
+    best_val, best_mae, best_epoch = float("inf"), float("inf"), -1
     t0 = time.time()
     for ep in range(1, epochs + 1):
         tl = train_one_epoch(model, ld_train, opt, device, scaler, use_amp)
-        vl = evaluate_loss(model, ld_val, device, use_amp)
+        vl, vmae = evaluate_val(model, ld_val, device, use_amp)
         train_losses.append(tl)
         val_losses.append(vl)
-        if vl < best_val:
-            best_val, best_epoch = vl, ep
+        if vmae < best_mae:   # 按任务指标(验证集中心距 MAE)选最优轮
+            best_mae, best_val, best_epoch = vmae, vl, ep
             torch.save(model.state_dict(), run_dir / "best.pt")
+        sched.step()
         if device.type == "cuda":
             torch.cuda.empty_cache()   # 释放缓存块, 缓解 WDDM 系统内存镜像增长
-        print(f"epoch {ep:3d}/{epochs}  train_loss={tl:.5f}  val_loss={vl:.5f}  "
-              f"(best {best_val:.5f} @ep{best_epoch})  [{time.time()-t0:.0f}s]", flush=True)
-    print(f"训练完成, 最优轮 epoch {best_epoch}, val_loss={best_val:.5f}, 权重 → {run_dir / 'best.pt'}")
+        print(f"epoch {ep:3d}/{epochs}  train_loss={tl:.5f}  val_loss={vl:.5f}  val_MAE={vmae:.1f}px "
+              f"(best MAE {best_mae:.1f}px @ep{best_epoch})  [{time.time()-t0:.0f}s]", flush=True)
+    print(f"训练完成, 最优轮 epoch {best_epoch}, val_MAE={best_mae:.1f}px, 权重 → {run_dir / 'best.pt'}")
 
     # ---- 训练曲线 ----
     fig, ax = plt.subplots(figsize=(5.5, 4))
@@ -150,7 +163,7 @@ def main() -> None:
     ax.plot(val_losses, lw=1.5, color="#f47230", label="验证损失")
     ax.axvline(best_epoch - 1, color="#9c9c9c", ls="--", lw=1, label=f"最优轮 ep{best_epoch}")
     ax.set_xlabel("epoch")
-    ax.set_ylabel("heatmap MSE")
+    ax.set_ylabel("focal loss")
     ax.set_title(f"{name} 训练曲线")
     ax.legend()
     ax.grid(alpha=0.3)
@@ -211,7 +224,7 @@ def _plot_examples(model, ds: LocDataset, device, path: Path, name: str) -> None
     fig, axes = plt.subplots(3, 3, figsize=(12, 12))
     for r, i in enumerate(idxs):
         x, heat_gt = ds[i]
-        pred = model(x[None].to(device)).squeeze().cpu().numpy()
+        pred = torch.sigmoid(model(x[None].to(device))).squeeze().cpu().numpy()
         hgt = heat_gt.squeeze().numpy()
         t_frame = x[0].numpy() if x.shape[0] == 1 else x[0].numpy()
         axes[r, 0].imshow(t_frame, cmap="gray")
