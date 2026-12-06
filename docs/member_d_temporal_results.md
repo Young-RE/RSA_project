@@ -9,6 +9,7 @@
 | 数据 | 多帧序列 (7,640,640), [T, T-Δ, ..., T-6Δ], 6h 间隔 |
 | 划分 | 与成员A 相同的按台风划分: train 666 / val 190 / test 121 |
 | | ⚠️ dataset 自带 train/val 划分有 15 个台风重叠(泄漏), 一律用本管线重划 |
+| 定位损失 | 与成员C 相同的 focal 损失(惩罚衰减 + 正像素加权, 见 member_c_loc_results.md) |
 | 评估 | 检测: evaluate_model.py(AP/FROC); 定位: eval_metrics.center_errors(MAE/MD) |
 
 ## 结果对比(test 集, 121 图 / 121 目标)
