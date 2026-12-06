@@ -48,10 +48,10 @@
 
 ```bash
 python src/prepare_yolo_dataset.py
-python src/train_yolo.py --model weights/yolov8n.pt --epochs 100        # 基线①
-python src/train_yolo.py --model weights/yolo11n.pt --epochs 100        # 对比
-python src/train_yolo.py --model src/models/cbam_yolov8.yaml --epochs 100  # 改进版(从零)
-python src/train_yolo.py --model yolov8n.yaml --epochs 100 --name yolov8n_scratch_e100  # 对照(从零)
+python src/train_member_a_yolo.py --model weights/yolov8n.pt --epochs 100        # 基线①
+python src/train_member_a_yolo.py --model weights/yolo11n.pt --epochs 100        # 对比
+python src/train_member_a_yolo.py --model src/models/member_a_yolov8n_cbam.yaml --epochs 100  # 改进版(从零)
+python src/train_member_a_yolo.py --model yolov8n.yaml --epochs 100 --name yolov8n_scratch_e100  # 对照(从零)
 python src/evaluate_model.py --weights runs/train/<实验名>/weights/best.pt   # 统一口径评估
 python src/compare_models.py                                             # 汇总对比
 ```

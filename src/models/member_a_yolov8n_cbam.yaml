@@ -1,6 +1,6 @@
 # YOLOv8n + CBAM —— 在 backbone 末端 SPPF 之后插入注意力模块
 # (基于 ultralytics 官方 yolov8.yaml, 索引已按插入位重排; 需先 import custom_modules 注册 CBAM)
-# 训练: python src/train_yolo.py --model src/models/cbam_yolov8.yaml --epochs 100
+# 训练: python src/train_member_a_yolo.py --model src/models/member_a_yolov8n_cbam.yaml --epochs 100
 # Parameters
 nc: 1 # number of classes
 scale: n # model scale

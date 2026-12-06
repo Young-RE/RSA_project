@@ -4,9 +4,9 @@
 
 用法:
     python src/prepare_yolo_dataset.py                        # 先准备数据(每台机器一次)
-    python src/train_yolo.py --model yolov8n.pt --epochs 100  # 基线①
-    python src/train_yolo.py --model yolo11n.pt --epochs 100  # 对比
-    python src/train_yolo.py --model <改进模型.yaml> --epochs 100
+    python src/train_member_a_yolo.py --model yolov8n.pt --epochs 100  # 基线①
+    python src/train_member_a_yolo.py --model yolo11n.pt --epochs 100  # 对比
+    python src/train_member_a_yolo.py --model <改进模型.yaml> --epochs 100
 
 输出:
     runs/train/<name>/weights/best.pt
