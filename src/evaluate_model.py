@@ -51,6 +51,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--weights", default=None, help="训练好的 .pt 权重")
     ap.add_argument("--split", default="test", choices=["train", "val", "test"])
+    ap.add_argument("--images", default=None,
+                    help="推理图像目录, 默认 out/yolo_ir/<split>/images; "
+                         "时序 3 通道模型用 out/yolo_ir_temporal_frames/<split>/images "
+                         "(真值仍取单帧标签, stem 一一对应)")
     ap.add_argument("--center-conf", type=float, default=0.25,
                     help="中心点定位只使用置信度不低于该值的预测(避免低分噪声框参与配对)")
     ap.add_argument("--self-test", action="store_true")
@@ -67,7 +71,7 @@ def main() -> None:
     except ImportError:
         sys.exit("未安装 ultralytics。先装深度学习环境(README.md),再运行本脚本。")
 
-    img_dir = OUT_ROOT / "yolo_ir" / args.split / "images"
+    img_dir = Path(args.images) if args.images else OUT_ROOT / "yolo_ir" / args.split / "images"
     imgs = sorted(img_dir.glob("*.png"))
     if not imgs:
         sys.exit(f"没有图像: {img_dir}\n请先运行: python src/prepare_yolo_dataset.py")

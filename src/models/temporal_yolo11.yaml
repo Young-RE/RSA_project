@@ -1,0 +1,49 @@
+# 时序增强 YOLO11(成员D 自身模型)—— YOLO11n 结构, 输入级时序注意力 + 时序输入
+# 输入: 3 通道时序合成图 [T, T-Δ, T-2Δ](由 prepare_temporal_yolo.py --mode frames 生成)
+# 第 0 层 TemporalAttn: 逐像素时序注意力融合(形状不变 3→3), 后接标准 stem,
+# 预训练权重除 TemporalAttn 外全部加载
+# 训练: python src/train_yolo.py --model src/models/temporal_yolo11.yaml \
+#         --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 \
+#         --name temporal_yolo11_attn_e100
+
+nc: 1 # number of classes
+scales:
+  # [depth, width, max_channels]
+  n: [0.50, 0.25, 1024]
+
+# YOLO11n backbone(在标准结构前插入一层 TemporalAttn, 其余与 yolo11.yaml 一致,
+# 层索引整体 +1, head 的 Concat 引用已同步更新)
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, TemporalAttn, [3]] # 0 <- 时序注意力(3→3 形状不变, 逐像素时序加权)
+  - [-1, 1, Conv, [64, 3, 2]] # 1-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 2-P2/4
+  - [-1, 2, C3k2, [256, False, 0.25]]
+  - [-1, 1, Conv, [256, 3, 2]] # 4-P3/8
+  - [-1, 2, C3k2, [512, False, 0.25]]
+  - [-1, 1, Conv, [512, 3, 2]] # 6-P4/16
+  - [-1, 2, C3k2, [512, True]]
+  - [-1, 1, Conv, [1024, 3, 2]] # 8-P5/32
+  - [-1, 2, C3k2, [1024, True]]
+  - [-1, 1, SPPF, [1024, 5]] # 10
+  - [-1, 2, C2PSA, [1024]] # 11
+
+# YOLO11n head
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 7], 1, Concat, [1]] # cat backbone P4
+  - [-1, 2, C3k2, [512, False]] # 14
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 5], 1, Concat, [1]] # cat backbone P3
+  - [-1, 2, C3k2, [256, False]] # 17 (P3/8-small)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 14], 1, Concat, [1]] # cat head P4
+  - [-1, 2, C3k2, [512, False]] # 20 (P4/16-medium)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 11], 1, Concat, [1]] # cat head P5
+  - [-1, 2, C3k2, [1024, True]] # 23 (P5/32-large)
+
+  - [[17, 20, 23], 1, Detect, [nc]] # Detect(P3, P4, P5)

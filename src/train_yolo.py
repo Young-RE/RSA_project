@@ -26,8 +26,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="yolov8n.pt",
                     help="预训练权重(yolov8n.pt/yolo11n.pt)或自定义模型 yaml 路径")
+    ap.add_argument("--weights", default=None,
+                    help="--model 为自定义 yaml 时的预训练权重来源(层索引自动重映射)")
     ap.add_argument("--data", default=None, help="默认 out/yolo_ir/data.yaml")
     ap.add_argument("--epochs", type=int, default=100)
+    ap.add_argument("--patience", type=int, default=100,
+                    help="早停轮数(默认 100 = 不早停, 与成员A 协议一致; 小数据集可设 30)")
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--imgsz", type=int, default=SIZE)
     ap.add_argument("--device", default="", help="0/1/cpu, 留空自动选择")
@@ -49,9 +53,14 @@ def main() -> None:
 
     name = args.name or f"{Path(args.model).stem}_e{args.epochs}"
     model = YOLO(args.model)
+    if args.weights and args.model.endswith(".yaml"):
+        # 自定义 yaml + 预训练权重: 插入层导致索引错位, 走重映射加载
+        from custom_modules import load_pretrained_with_inserted_layer
+        load_pretrained_with_inserted_layer(model, args.weights)
     model.train(
         data=data,
         epochs=args.epochs,
+        patience=args.patience,
         batch=args.batch,
         imgsz=args.imgsz,
         device=args.device or None,
