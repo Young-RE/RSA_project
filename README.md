@@ -19,7 +19,21 @@
 │   ├── visualize_labels.py     # 第4周: 图像 + bbox/中心点可视化
 │   ├── dataset_stats.py        # 第4周: 数据集统计(报告素材)
 │   ├── view_multiframe.py      # 第4周: 多帧序列动图
-│   └── eval_metrics.py         # 统一评估指标(AP/AR/FROC/MAE/RMSE/MD, 成员C维护)
+│   ├── eval_metrics.py         # 统一评估指标(AP/AR/FROC/MAE/RMSE/MD, 成员C维护)
+│   ├── prepare_yolo_dataset.py / train_yolo.py / evaluate_model.py   # 成员A 框架
+│   ├── compare_models.py       # 检测线对比汇总(对比总表 + 合并 FROC, 成员C工具)
+│   ├── heatmap_tool.py         # 成员C: 中心点标签→高斯 heatmap 批量转换
+│   ├── loc_models.py           # 成员C: UNet 式 heatmap 回归网络(TCLNet 式/物理增强)
+│   ├── loc_data.py             # 成员C: 定位线数据集(T 帧 / +差分梯度通道, 可缓存)
+│   ├── prepare_loc_cache.py    # 成员C: 定位线数据缓存构建(大幅加速训练)
+│   ├── train_loc.py            # 成员C: 定位模型训练 + 统一口径评估
+│   ├── summarize_loc.py        # 成员C: 定位线对比汇总(误差图 + 表)
+│   ├── multiframe_data.py      # 成员D: 多帧管线(台风划分 + 时序数据增强)
+│   ├── train_convlstm_loc.py   # 成员D: ConvLSTM 时序定位基线
+│   ├── prepare_temporal_yolo.py# 成员D: 时序 3 通道输入合成(frames/tcopy/diff)
+│   └── models/
+│       ├── cbam_yolov8.yaml    # 成员A: YOLOv8n+CBAM
+│       └── temporal_yolo11.yaml# 成员D: 时序增强 YOLO11(输入级时序注意力)
 ├── out/                        # 脚本输出(不进 git)
 ├── 小组任务分工表.md
 └── README.md
@@ -99,3 +113,46 @@ python src/evaluate_model.py --weights runs/train/yolov8n_e100/weights/best.pt  
 - 最终数字一律以 `evaluate_model.py` 输出为准(AP/AR/FROC + 框中心定位误差)
 - 结果输出:`runs/train/<name>/`(训练曲线)与 `out/eval/`(FROC 图 + 逐图预测 json)
 - 没装 torch 时先验证环境:`python src/evaluate_model.py --self-test`(不需要 ultralytics)
+
+## 定位线训练框架(成员C)
+
+中心点定位(TCLNet 式 heatmap 回归 + 物理增强版),统一口径评估(MAE/RMSE/MD):
+
+```bash
+python src/prepare_yolo_dataset.py                                  # 数据准备(与检测线同划分)
+python src/heatmap_tool.py --split test --show 0                    # 中心点标签→高斯热图(转换工具 + 示例)
+python src/prepare_loc_cache.py --model tclnet --all                # 训练缓存(推荐, 加速 5-10x)
+python src/prepare_loc_cache.py --model physics --all
+python src/train_loc.py --model tclnet --epochs 100                 # 基线③ TCLNet 式
+python src/train_loc.py --model physics --epochs 100                # 物理增强(差分/梯度通道先验)
+python src/summarize_loc.py                                         # 定位线对比汇总
+```
+
+- 输出: `runs/loc/<name>/best.pt` + `curves.png`;`out/eval/<name>_loc_metrics.json`(统一口径指标)
+- 物理增强输入: [T 帧, T-T-Δ 时域差分, |∇T| 空间梯度] 3 通道,与 TCLNet 基线仅输入不同
+- 8GB 显存机器用默认 batch=12 + AMP;内存紧张时 `--workers 0`
+
+## 多帧时序线(成员D)
+
+ConvLSTM 时序定位基线 + 时序增强 YOLO(自身模型,复用成员A 框架):
+
+```bash
+# 时序基线: ConvLSTM 定位(与成员C 单帧基线直接可比)
+python src/train_convlstm_loc.py --epochs 100
+
+# 自身模型: 时序增强 YOLO11 —— 3 通道时序输入 [T, T-Δ, T-2Δ]
+python src/prepare_temporal_yolo.py --mode frames                   # 合成时序输入(还有 tcopy/diff)
+python src/prepare_temporal_yolo.py --mode tcopy                    # 同协议对照([T,T,T])
+python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
+python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_tcopy/data.yaml --epochs 100 --name temporal_yolo11_tcopy_e100
+# 时序注意力模块版(自定义 yaml + 预训练权重索引重映射)
+python src/train_yolo.py --model src/models/temporal_yolo11.yaml --weights weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_attn_e100
+python src/evaluate_model.py --weights runs/train/<name>/weights/best.pt   # 统一口径评估
+python src/compare_models.py                                       # 全组对比汇总
+```
+
+- **重要**: `dataset/Multiple_frames_6h` 自带的 train/val 划分存在台风重叠(泄漏),
+  时序模型一律走 `multiframe_data.py` / `prepare_temporal_yolo.py` 的台风划分(与 A 一致)
+- 序列时间排列 [T, T-Δ, ..., T-6Δ],标签锚定 T 帧
+- 时序注意力模块 `TemporalAttn`: 对三帧输入做逐像素时序注意力(softmax 加权融合),
+  形状不变 3→3,预训练权重(除该层外)经索引重映射全部加载
