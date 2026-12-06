@@ -9,8 +9,10 @@
 |---|---|---|---|
 | A | YOLOv8n、YOLOv11n、YOLOv8n + CBAM | [train_member_a_yolo.py](src/train_member_a_yolo.py) | [成员 A · YOLO 实验结果](docs/member_a_yolo_results.md) |
 | B | DINO R50、RT-DETR-L | [train_member_b_detr.py](src/train_member_b_detr.py) | [成员 B · DETR 实验结果与复现步骤](docs/member_b_detr_results.md) |
+| C | TCLNet 式 heatmap 回归、物理增强定位 | [train_loc.py](src/train_loc.py) | [成员 C · 定位线实验结果](docs/member_c_loc_results.md) |
+| D | ConvLSTM 时序定位、时序增强 YOLO | [train_convlstm_loc.py](src/train_convlstm_loc.py)、[train_member_a_yolo.py](src/train_member_a_yolo.py) | [成员 D · 时序线实验结果](docs/member_d_temporal_results.md) |
 
-两个成员共用 [单帧红外数据划分](src/prepare_yolo_dataset.py)和[测试评估入口](src/evaluate_model.py)。
+四个成员共用 [单帧红外数据划分](src/prepare_yolo_dataset.py)和[测试评估入口](src/evaluate_model.py)。
 
 ## 目录结构
 
@@ -27,7 +29,7 @@
 │   ├── dataset_stats.py        # 第4周: 数据集统计(报告素材)
 │   ├── view_multiframe.py      # 第4周: 多帧序列动图
 │   ├── eval_metrics.py         # 统一评估指标(AP/AR/FROC/MAE/RMSE/MD, 成员C维护)
-│   ├── prepare_yolo_dataset.py / train_yolo.py / evaluate_model.py   # 成员A 框架
+│   ├── prepare_yolo_dataset.py / train_member_a_yolo.py / evaluate_model.py   # 成员A 框架
 │   ├── compare_models.py       # 检测线对比汇总(对比总表 + 合并 FROC, 成员C工具)
 │   ├── heatmap_tool.py         # 成员C: 中心点标签→高斯 heatmap 批量转换
 │   ├── loc_models.py           # 成员C: UNet 式 heatmap 回归网络(TCLNet 式/物理增强)
@@ -150,10 +152,10 @@ python src/train_convlstm_loc.py --epochs 100
 # 自身模型: 时序增强 YOLO11 —— 3 通道时序输入 [T, T-Δ, T-2Δ]
 python src/prepare_temporal_yolo.py --mode frames                   # 合成时序输入(还有 tcopy/diff)
 python src/prepare_temporal_yolo.py --mode tcopy                    # 同协议对照([T,T,T])
-python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
-python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_tcopy/data.yaml --epochs 100 --name temporal_yolo11_tcopy_e100
+python src/train_member_a_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
+python src/train_member_a_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_tcopy/data.yaml --epochs 100 --name temporal_yolo11_tcopy_e100
 # 时序注意力模块版(自定义 yaml + 预训练权重索引重映射)
-python src/train_yolo.py --model src/models/temporal_yolo11.yaml --weights weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_attn_e100
+python src/train_member_a_yolo.py --model src/models/temporal_yolo11.yaml --weights weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_attn_e100
 python src/evaluate_model.py --weights runs/train/<name>/weights/best.pt   # 统一口径评估
 python src/compare_models.py                                       # 全组对比汇总
 ```

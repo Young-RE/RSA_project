@@ -10,7 +10,7 @@
     diff  : [T, |T-T-Δ|', |T-Δ-T-2Δ|']   T 帧 + 时域差分通道(物理先验版)
 
 划分与成员A 完全一致(out/yolo_ir 的按台风划分, train 666/val 190/test 121),
-标签直接复制。训练直接调用: python src/train_yolo.py --model weights/yolo11n.pt
+标签直接复制。训练直接调用: python src/train_member_a_yolo.py --model weights/yolo11n.pt
 --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
 
 用法:
@@ -90,7 +90,7 @@ def main() -> None:
         f"path: {out_root.as_posix()}\ntrain: train\nval: val\ntest: test\n"
         f"nc: 1\nnames:\n  0: TD\n", encoding="utf-8")
     print(f"数据集配置: {out_root / 'data.yaml'}")
-    print(f"训练: python src/train_yolo.py --model weights/yolo11n.pt "
+    print(f"训练: python src/train_member_a_yolo.py --model weights/yolo11n.pt "
           f"--data {out_root.as_posix()}/data.yaml --epochs 100 --name temporal_yolo11_{args.mode}_e100")
 
 

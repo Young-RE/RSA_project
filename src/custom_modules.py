@@ -107,7 +107,7 @@ def load_pretrained_with_inserted_layer(model, weights_path: str, insert_index: 
     - 插入的自定义层随机初始化;
     - Detect 头通道不匹配(COCO nc=80 vs 本项目 nc=1)照常跳过。
 
-    用法(train_yolo.py 已接入):
+    用法(train_member_a_yolo.py 已接入):
         model = YOLO(yaml_path)
         load_pretrained_with_inserted_layer(model, "weights/yolo11n.pt")
     """

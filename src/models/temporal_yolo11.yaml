@@ -2,7 +2,7 @@
 # 输入: 3 通道时序合成图 [T, T-Δ, T-2Δ](由 prepare_temporal_yolo.py --mode frames 生成)
 # 第 0 层 TemporalAttn: 逐像素时序注意力融合(形状不变 3→3), 后接标准 stem,
 # 预训练权重除 TemporalAttn 外全部加载
-# 训练: python src/train_yolo.py --model src/models/temporal_yolo11.yaml \
+# 训练: python src/train_member_a_yolo.py --model src/models/temporal_yolo11.yaml \
 #         --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 \
 #         --name temporal_yolo11_attn_e100
 

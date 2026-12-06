@@ -47,9 +47,9 @@
 ```bash
 python src/train_convlstm_loc.py --epochs 100
 python src/prepare_temporal_yolo.py --mode frames && python src/prepare_temporal_yolo.py --mode tcopy
-python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
-python src/train_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_tcopy/data.yaml --epochs 100 --name temporal_yolo11_tcopy_e100
-python src/train_yolo.py --model src/models/temporal_yolo11.yaml --weights weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_attn_e100
+python src/train_member_a_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_frames_e100
+python src/train_member_a_yolo.py --model weights/yolo11n.pt --data out/yolo_ir_temporal_tcopy/data.yaml --epochs 100 --name temporal_yolo11_tcopy_e100
+python src/train_member_a_yolo.py --model src/models/temporal_yolo11.yaml --weights weights/yolo11n.pt --data out/yolo_ir_temporal_frames/data.yaml --epochs 100 --name temporal_yolo11_attn_e100
 python src/evaluate_model.py --weights runs/train/<name>/weights/best.pt --images out/yolo_ir_temporal_frames/test/images
 python src/compare_models.py
 ```
