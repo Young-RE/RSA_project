@@ -20,11 +20,11 @@ from data_utils import DATA_ROOT, OUT_ROOT, SIZE, load_yolo_centers
 from loc_data import DIFF_SCALE, GRAD_SCALE, sobel_magnitude
 
 
-def gauss_heatmap(centers_px, sigma: float = 4.0) -> np.ndarray:
-    heat = np.zeros((SIZE, SIZE), dtype=np.float32)
+def gauss_heatmap(centers_px, size: int, sigma: float = 4.0) -> np.ndarray:
+    heat = np.zeros((size, size), dtype=np.float32)
     if not centers_px:
         return heat
-    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     denom = np.float32(2.0 * sigma ** 2)
     for cx, cy in centers_px:
         g = np.exp(-((xx - np.float32(cx)) ** 2 + (yy - np.float32(cy)) ** 2) / denom)
@@ -63,14 +63,11 @@ def build_split(model: str, split: str, size: int = 640) -> None:
         clbl = (DATA_ROOT / "single_frame" / "ir" / center_split
                 / "labels" / "TD_center" / "yolo" / (img.stem + ".txt"))
         centers = load_yolo_centers(clbl) if clbl.exists() else []
-        heat = gauss_heatmap([(cx * size, cy * size) for cx, cy in centers])
+        heat = gauss_heatmap([(cx * size, cy * size) for cx, cy in centers], size)
         if size != 640:
             x = torch.nn.functional.interpolate(
                 torch.from_numpy(x).unsqueeze(0), size=(size, size),
                 mode="bilinear", align_corners=False).squeeze(0).numpy()
-            heat = torch.nn.functional.interpolate(
-                torch.from_numpy(heat).unsqueeze(0).unsqueeze(0), size=(size, size),
-                mode="bilinear", align_corners=False).squeeze().numpy()
         np.savez(out_dir / (img.stem + ".npz"), x=x, heat=heat)
         n += 1
     print(f"{model}/s{size}/{split}: {n} 个缓存 → {out_dir}")
