@@ -32,9 +32,9 @@ def gauss_heatmap(centers_px, sigma: float = 4.0) -> np.ndarray:
     return heat
 
 
-def build_split(model: str, split: str) -> None:
+def build_split(model: str, split: str, size: int = 640) -> None:
+    import torch
     from PIL import Image
-    from pathlib import Path as P
     img_dir = OUT_ROOT / "yolo_ir" / split / "images"
     imgs = sorted(img_dir.glob("*.png"))
     if not imgs:
@@ -48,36 +48,44 @@ def build_split(model: str, split: str) -> None:
                 npy_by_stem[p.stem] = p
 
     center_split = "train" if split == "val" else split  # val 图像来自 single_frame/train
-    out_dir = OUT_ROOT / "loc_cache" / model / split
+    out_dir = OUT_ROOT / "loc_cache" / model / f"s{size}" / split
     out_dir.mkdir(parents=True, exist_ok=True)
     n = 0
     for img in imgs:
-        t = np.asarray(Image.open(img), dtype=np.float32) / 255.0
+        frame = np.asarray(Image.open(img), dtype=np.float32) / 255.0
         if model == "tclnet":
-            x = t[None]
+            x = frame[None]
         else:
             seq = np.load(npy_by_stem[img.stem])
-            diff = np.clip(t - seq[1], -DIFF_SCALE, DIFF_SCALE) / DIFF_SCALE
-            grad = np.clip(sobel_magnitude(t), 0, GRAD_SCALE) / GRAD_SCALE
-            x = np.stack([t, diff, grad])
+            diff = np.clip(frame - seq[1], -DIFF_SCALE, DIFF_SCALE) / DIFF_SCALE
+            grad = np.clip(sobel_magnitude(frame), 0, GRAD_SCALE) / GRAD_SCALE
+            x = np.stack([frame, diff, grad])
         clbl = (DATA_ROOT / "single_frame" / "ir" / center_split
                 / "labels" / "TD_center" / "yolo" / (img.stem + ".txt"))
         centers = load_yolo_centers(clbl) if clbl.exists() else []
-        heat = gauss_heatmap([(cx * SIZE, cy * SIZE) for cx, cy in centers])
+        heat = gauss_heatmap([(cx * size, cy * size) for cx, cy in centers])
+        if size != 640:
+            x = torch.nn.functional.interpolate(
+                torch.from_numpy(x).unsqueeze(0), size=(size, size),
+                mode="bilinear", align_corners=False).squeeze(0).numpy()
+            heat = torch.nn.functional.interpolate(
+                torch.from_numpy(heat).unsqueeze(0).unsqueeze(0), size=(size, size),
+                mode="bilinear", align_corners=False).squeeze().numpy()
         np.savez(out_dir / (img.stem + ".npz"), x=x, heat=heat)
         n += 1
-    print(f"{model}/{split}: {n} 个缓存 → {out_dir}")
+    print(f"{model}/s{size}/{split}: {n} 个缓存 → {out_dir}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="tclnet", choices=["tclnet", "physics"])
     ap.add_argument("--split", default="train", choices=["train", "val", "test"])
+    ap.add_argument("--size", type=int, default=640, help="缓存分辨率(320 训练时用 320)")
     ap.add_argument("--all", action="store_true", help="train/val/test 一次构建")
     args = ap.parse_args()
     splits = ("train", "val", "test") if args.all else (args.split,)
     for s in splits:
-        build_split(args.model, s)
+        build_split(args.model, s, args.size)
 
 
 if __name__ == "__main__":

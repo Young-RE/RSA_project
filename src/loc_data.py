@@ -71,7 +71,7 @@ class LocDataset(Dataset):
         # val 划分的图像实际来自 single_frame/train, 中心点标签按原划分找
         self._center_split = "train" if split == "val" else split  # val 图像来自 single_frame/train
         # 预计算缓存(prepare_loc_cache.py 构建; 命中则跳过逐样本高斯/差分计算)
-        self.cache_dir = OUT_ROOT / "loc_cache" / ("physics" if physics else "tclnet") / split
+        self.cache_dir = OUT_ROOT / "loc_cache" / ("physics" if physics else "tclnet") / f"s{size}" / split
 
     def __len__(self):
         return len(self.imgs)
@@ -80,7 +80,7 @@ class LocDataset(Dataset):
         img_path = self.imgs[idx]
 
         cache_file = self.cache_dir / (img_path.stem + ".npz")
-        if cache_file.exists() and self.size == SIZE:   # 非 640 分辨率走在线生成(热图按目标分辨率的高斯)
+        if cache_file.exists():   # 缓存分辨率与训练分辨率一致时命中
             z = np.load(cache_file)
             x, heat = z["x"], z["heat"]
         else:

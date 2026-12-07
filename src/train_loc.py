@@ -77,9 +77,10 @@ def evaluate_val(model, loader, device, use_amp=False, scale: float = 1.0) -> tu
             loss = heatmap_focal_loss(pred, heat)
         total += loss.item() * x.shape[0]
         n += x.shape[0]
+        s = pred.shape[-1]   # 热图边长(训练分辨率, 640 或 320)
         for i in range(pred.shape[0]):
-            py, px = torch.unravel_index(pred[i, 0].argmax(), (SIZE, SIZE))
-            gy, gx = torch.unravel_index(heat[i, 0].argmax(), (SIZE, SIZE))
+            py, px = torch.unravel_index(pred[i, 0].argmax(), (s, s))
+            gy, gx = torch.unravel_index(heat[i, 0].argmax(), (s, s))
             errs.append(float(torch.hypot(px.float() - gx, py.float() - gy)) * scale)
     mae = float(np.mean(errs)) if errs else float("inf")
     return total / n, mae
